@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>exercise-sandbox · 운동 데이터 소스 비교</title>
+<style>
+  :root{
+    --bg:#f6f7f9; --panel:#fff; --ink:#1d2430; --muted:#667085; --line:#e3e6eb;
+    --s1:#2f6fde; --s1bg:#e8f0fd; --s2:#c2410c; --s2bg:#fdeee6; --s3:#15803d; --s3bg:#e6f5ec;
+    --err:#b42318; --errbg:#fdecea; --ok:#067647;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font:14px/1.5 system-ui,-apple-system,"Segoe UI","Malgun Gothic",sans-serif;color:var(--ink);background:var(--bg);padding-bottom:96px}
+  header{position:sticky;top:0;z-index:20;background:var(--panel);border-bottom:1px solid var(--line)}
+  .bar{display:flex;gap:12px;align-items:center;padding:10px 20px;flex-wrap:wrap}
+  h1{font-size:16px;margin:0 12px 0 0;white-space:nowrap}
+  .tabs{display:flex;gap:4px}
+  .tabs button{border:1px solid var(--line);background:#fff;padding:6px 12px;border-radius:6px;cursor:pointer;font:inherit}
+  .tabs button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:0 20px 10px}
+  input[type=search],input[type=text],select{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:#fff}
+  input[type=search]{width:240px}
+  .seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+  .seg label{padding:6px 10px;cursor:pointer;border-right:1px solid var(--line);user-select:none}
+  .seg label:last-child{border-right:0}
+  .seg input{display:none}
+  .seg input:checked+span{font-weight:600;color:var(--s1)}
+  button.primary{font:inherit;background:var(--s1);color:#fff;border:0;border-radius:6px;padding:7px 14px;cursor:pointer}
+  button.link{font:inherit;background:none;border:0;color:var(--s1);cursor:pointer;padding:0;text-align:left}
+  main{padding:16px 20px}
+  .hidden{display:none!important}
+  .status{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+  .pill{padding:4px 10px;border-radius:999px;background:#fff;border:1px solid var(--line);font-size:13px}
+  .pill.err{background:var(--errbg);border-color:#f5c2bd;color:var(--err);font-weight:600}
+  .badge{display:inline-block;font-size:11px;font-weight:700;padding:1px 7px;border-radius:4px;white-space:nowrap}
+  .b-dataset{background:var(--s1bg);color:var(--s1)} .b-exdb{background:var(--s2bg);color:var(--s2)} .b-sample{background:var(--s3bg);color:var(--s3)}
+  h2.sec{font-size:14px;margin:18px 0 8px;display:flex;gap:8px;align-items:center}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px;cursor:pointer;display:flex;flex-direction:column;gap:6px}
+  .card:hover{border-color:#b8c0cc;box-shadow:0 2px 6px rgba(0,0,0,.06)}
+  figure{margin:0}
+  .card figure img{width:100%;aspect-ratio:1/1;object-fit:contain;background:#fafafa;border-radius:4px;display:block}
+  .attr{font-size:11px;color:var(--muted);margin-top:2px}
+  .attr a{color:var(--muted)}
+  .card .name{font-weight:600;line-height:1.3}
+  .kv{font-size:12px;color:var(--muted)}
+  .kv b{color:var(--ink);font-weight:500}
+  .nomedia{aspect-ratio:1/1;display:grid;place-items:center;background:#f0f1f3;color:var(--muted);border-radius:4px}
+  .empty{color:var(--muted);padding:8px 0}
+  .errbox{background:var(--errbg);color:var(--err);border:1px solid #f5c2bd;padding:10px 12px;border-radius:6px;font-weight:600}
+  .errbox small{display:block;font-weight:400;opacity:.8}
+  /* detail drawer */
+  #drawer{position:fixed;top:0;right:0;bottom:0;width:min(560px,100vw);background:#fff;border-left:1px solid var(--line);box-shadow:-6px 0 18px rgba(0,0,0,.08);z-index:40;overflow:auto;padding:18px 20px 110px;transform:translateX(100%);transition:transform .18s}
+  #drawer.open{transform:none}
+  #drawer .close{position:sticky;top:0;float:right;font:inherit;border:1px solid var(--line);background:#fff;border-radius:6px;padding:4px 10px;cursor:pointer}
+  .native img{max-width:none;display:block;background:#fafafa;border:1px dashed var(--line)}
+  .native{overflow:auto}
+  table.meta{border-collapse:collapse;width:100%;margin:10px 0}
+  table.meta th,table.meta td{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-align:top;font-size:13px}
+  table.meta th{color:var(--muted);font-weight:500;width:120px}
+  ol.steps{padding-left:22px} ol.steps li{margin:4px 0}
+  .res{font-size:12px;color:var(--muted)}
+  /* compare */
+  .cmp{display:grid;grid-template-columns:repeat(var(--cols,2),minmax(0,1fr));gap:14px;margin-top:12px}
+  .col{background:#fff;border:1px solid var(--line);border-radius:8px;padding:14px}
+  .col h3{margin:0 0 8px;font-size:14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .mt{font-size:12px;padding:1px 6px;border-radius:4px;background:#eef0f3}
+  .mt.exact{background:#e3f6ea;color:var(--ok)} .mt.partial{background:#fff4d6;color:#8a5a00} .mt.none{background:var(--errbg);color:var(--err)}
+  .cands{display:flex;flex-direction:column;gap:2px;max-height:240px;overflow:auto;margin-top:6px}
+  .diff td.d{background:#fff7e0}
+  /* report */
+  .stats{display:flex;gap:12px;flex-wrap:wrap}
+  .stat{background:#fff;border:1px solid var(--line);border-radius:8px;padding:10px 14px;min-width:170px}
+  .stat .v{font-size:22px;font-weight:700}
+  .stat .l{font-size:12px;color:var(--muted)}
+  .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-top:12px}
+  .box{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+  .box h3{margin:0 0 8px;font-size:14px}
+  table.cnt{border-collapse:collapse;width:100%;font-size:13px}
+  table.cnt td{padding:2px 4px;border-top:1px solid #f0f1f3}
+  table.cnt td.n{text-align:right;font-variant-numeric:tabular-nums;width:60px}
+  .barcell{width:45%} .barcell div{height:8px;border-radius:2px;background:var(--s1)}
+  .exdb .barcell div{background:var(--s2)}
+  details{margin-top:8px} summary{cursor:pointer;font-weight:600}
+  .scroll{max-height:320px;overflow:auto;border:1px solid #f0f1f3;border-radius:4px;margin-top:6px}
+  .scroll table{width:100%;border-collapse:collapse;font-size:12px}
+  .scroll td,.scroll th{padding:3px 6px;border-top:1px solid #f0f1f3;text-align:left}
+  .scroll th{position:sticky;top:0;background:#fafbfc}
+  .muted{color:var(--muted)}
+  /* footer license */
+  footer{position:fixed;left:0;right:0;bottom:0;z-index:30;background:#1d2430;color:#d0d5dd;font-size:12px;padding:8px 20px;display:grid;grid-template-columns:1fr 1fr;gap:6px 24px}
+  footer b{color:#fff} footer a{color:#9ec1ff}
+  @media (max-width:800px){footer{grid-template-columns:1fr}.cmp{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <h1>운동 데이터 소스 비교</h1>
+    <nav class="tabs">
+      <button data-tab="search" class="on">검색</button>
+      <button data-tab="compare">비교 모드</button>
+      <button data-tab="report">데이터 품질</button>
+    </nav>
+  </div>
+  <form class="controls" id="searchForm" autocomplete="off">
+    <input type="search" id="q" placeholder="운동 이름 (영문 부분일치) 예: bench press">
+    <select id="equip"><option value="">기구: 전체</option></select>
+    <select id="body"><option value="">부위: 전체</option></select>
+    <span class="seg" id="srcSeg">
+      <label><input type="radio" name="src" value="all" checked><span id="allLabel">둘 다</span></label>
+      <label><input type="radio" name="src" value="dataset"><span>1 · exercises-dataset</span></label>
+      <label><input type="radio" name="src" value="exdb"><span>2 · ExerciseDB</span></label>
+      <label class="hidden" id="srcSample"><input type="radio" name="src" value="sample"><span>3 · 샘플</span></label>
+    </span>
+    <button class="primary" type="submit">검색</button>
+  </form>
+</header>
+
+<main>
+  <section id="tab-search">
+    <div class="status" id="searchStatus"></div>
+    <div id="results"><p class="empty">검색어나 필터를 입력하고 검색하세요.</p></div>
+  </section>
+
+  <section id="tab-compare" class="hidden">
+    <form id="cmpForm" class="controls" style="padding:0" autocomplete="off">
+      <input type="text" id="cmpName" value="barbell bench press" style="width:320px">
+      <button class="primary" type="submit">두 소스에서 찾기</button>
+      <span class="muted">이름 매칭: 소문자 변환·공백 정리 후 완전일치 → 없으면 부분일치 후보</span>
+    </form>
+    <div id="cmpOut"></div>
+  </section>
+
+  <section id="tab-report" class="hidden">
+    <div class="controls" style="padding:0">
+      <button class="primary" id="reportBtn">리포트 생성</button>
+      <label><input type="checkbox" id="reportRefresh"> 캐시 무시(새로 수집)</label>
+      <a href="/api/report" target="_blank">원본 JSON (/api/report)</a>
+    </div>
+    <div id="reportOut"><p class="empty">ExerciseDB 전체 목록(JSON)을 커서로 순회하므로 첫 생성은 수십 초 걸릴 수 있습니다. 결과는 10분간 메모리에 캐시됩니다.</p></div>
+  </section>
+</main>
+
+<aside id="drawer" aria-label="상세"></aside>
+
+<footer>
+  <div><b>exercises-dataset</b> — 텍스트·코드: MIT 라이선스 · 미디어(이미지/GIF): <b>Gym visual</b> 소유, 허락 하에 재배포 ·
+    <b>180×180</b> 해상도로만 사용, 사용 시 반드시 「© Gym visual — <a href="https://gymvisual.com/" target="_blank" rel="noopener">https://gymvisual.com/</a>」 표시</div>
+  <div><b>ExerciseDB V1</b> — 미디어 권리는 운영사 <b>AscendAPI</b> 소유 · 미디어 <b>저장·재호스팅 금지</b> ·
+    이 앱은 원본 gifUrl을 <b>라이브 조회만</b> 함 (JSON만 메모리 10분 캐시)</div>
+</footer>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const SRC = {
+  dataset: {label: 'exercises-dataset', short: '소스 1'},
+  exdb:    {label: 'ExerciseDB V1', short: '소스 2'},
+  sample:  {label: 'ExerciseDB 샘플', short: '소스 3'},
+};
+const badge = s => `<span class="badge b-${s}">${esc(SRC[s]?.short)} · ${esc(SRC[s]?.label)}</span>`;
+const ATTR_HTML = `<div class="attr">© Gym visual — <a href="https://gymvisual.com/" target="_blank" rel="noopener">https://gymvisual.com/</a></div>`;
+const list = a => (a && a.length) ? a.map(esc).join(', ') : '<span class="muted">—</span>';
+let sampleEnabled = false;
+
+async function api(path){
+  const r = await fetch(path);
+  if(!r.ok){ let msg = r.status; try{ msg = (await r.json()).detail || msg }catch{} throw new Error(msg); }
+  return r.json();
+}
+
+/* 소스 1 미디어에는 항상 저작권 표시를 붙인다 */
+function mediaHtml(card, {native=false}={}){
+  if(!card.gif) return `<div class="nomedia">미디어 없음</div>`;
+  const img = `<img src="${esc(card.gif)}" alt="${esc(card.name)}" ${native?'':'loading="lazy"'} data-res>`;
+  return `<figure class="${native?'native':''}">${img}${card.source==='dataset'?ATTR_HTML:''}</figure>`;
+}
+
+/* ---------------- tabs ---------------- */
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x===b));
+  for(const t of ['search','compare','report']) $('#tab-'+t).classList.toggle('hidden', b.dataset.tab!==t);
+  $('#searchForm').classList.toggle('hidden', b.dataset.tab!=='search');
+});
+
+/* ---------------- filters ---------------- */
+async function loadFilters(){
+  try{
+    const f = await api('/api/filters');
+    sampleEnabled = f.sampleEnabled;
+    if(sampleEnabled){ $('#srcSample').classList.remove('hidden'); $('#allLabel').textContent='전체'; }
+    const mark = e => Object.keys(e.sources).map(s => ({dataset:'1',exdb:'2',sample:'3'})[s]).join('·');
+    const fill = (sel, arr) => arr.forEach(e => {
+      const o = document.createElement('option'); o.value = e.key;
+      const raws = [...new Set(Object.values(e.sources))];
+      o.textContent = `${raws.join(' / ')}  [${mark(e)}]`; sel.appendChild(o);
+    });
+    fill($('#equip'), f.equipment); fill($('#body'), f.bodyParts);
+    if(f.exdbError) $('#searchStatus').innerHTML = `<span class="pill err">${esc(f.exdbError)} — 필터 목록은 소스 1 기준</span>`;
+  }catch(e){ console.error(e) }
+}
+
+/* ---------------- search ---------------- */
+$('#searchForm').onsubmit = async ev => {
+  ev.preventDefault();
+  const p = new URLSearchParams({q: $('#q').value.trim(), equipment: $('#equip').value, body_part: $('#body').value,
+                                 source: document.querySelector('input[name=src]:checked').value});
+  $('#results').innerHTML = '<p class="empty">검색 중…</p>'; $('#searchStatus').innerHTML = '';
+  try{ renderSearch(await api('/api/search?'+p)); }
+  catch(e){ $('#results').innerHTML = `<div class="errbox">검색 실패: ${esc(e.message)}</div>`; }
+};
+
+function renderSearch(res){
+  const st = [], parts = [];
+  for(const [s, r] of Object.entries(res.sources)){
+    if(!r.ok){
+      st.push(`<span class="pill err">${esc(SRC[s].label)}: ${esc(r.error)}</span>`);
+      parts.push(`<h2 class="sec">${badge(s)}</h2><div class="errbox">${esc(r.error)}<small>${esc(r.detail||'')} — 다른 소스는 계속 동작합니다.</small></div>`);
+      continue;
+    }
+    let info = `${esc(SRC[s].label)}: ${r.total}건`;
+    if(s==='exdb') info += ` · ${r.mode==='catalog-cache'?'전체목록 캐시에서 부분일치':'업스트림 검색 후 부분일치'}${r.truncated?' (상위 100건까지만 확인)':''} · ${r.elapsedMs}ms`;
+    if(s!=='exdb' && r.items.length < r.total) info += ` (상위 ${r.items.length}건 표시)`;
+    st.push(`<span class="pill">${info}</span>`);
+    parts.push(`<h2 class="sec">${badge(s)} <span class="muted">${r.total}건${r.note?' · '+esc(r.note):''}</span></h2>`
+      + (r.items.length ? `<div class="grid">${r.items.map(cardHtml).join('')}</div>` : '<p class="empty">결과 없음</p>'));
+  }
+  $('#searchStatus').innerHTML = st.join('');
+  $('#results').innerHTML = parts.join('');
+  $('#results').querySelectorAll('.card').forEach(el => el.onclick = () => openDetail(el.dataset.src, el.dataset.id));
+}
+
+function cardHtml(c){
+  return `<article class="card" data-src="${esc(c.source)}" data-id="${esc(c.id)}">
+    ${mediaHtml(c)}
+    <div>${badge(c.source)}</div>
+    <div class="name">${esc(c.name)}</div>
+    <div class="kv">기구 <b>${list(c.equipment)}</b></div>
+    <div class="kv">주동근 <b>${list(c.target)}</b></div>
+    <div class="kv">보조근 <b>${list(c.secondary)}</b></div>
+  </article>`;
+}
+
+/* ---------------- detail ---------------- */
+const LANG = {ko:'한국어', en:'English'};
+function detailBody(c){
+  const fileRes = c.mediaFileSize ? `${c.mediaFileSize.width}×${c.mediaFileSize.height} (GIF 파일 헤더)` : '';
+  return `
+    ${mediaHtml(c, {native:true})}
+    <div class="res">원본 해상도: <span class="natural">측정 중…</span>${fileRes ? ' · '+fileRes : ''}
+      ${c.source==='exdb' ? '<br>원본 URL에서 직접 표시(서버 저장 없음): <a href="'+esc(c.gif)+'" target="_blank" rel="noopener">'+esc(c.gif)+'</a>' : ''}</div>
+    <table class="meta">
+      <tr><th>ID</th><td>${esc(c.id)}</td></tr>
+      <tr><th>기구</th><td>${list(c.equipment)}</td></tr>
+      <tr><th>부위</th><td>${list(c.bodyParts)}</td></tr>
+      <tr><th>주동근</th><td>${list(c.target)}</td></tr>
+      <tr><th>보조근</th><td>${list(c.secondary)}</td></tr>
+      ${c.extra && c.extra.muscle_group ? `<tr><th>muscle_group</th><td>${esc(c.extra.muscle_group)}</td></tr>` : ''}
+    </table>
+    <h3 style="font-size:14px;margin:8px 0 0">단계별 설명 <span class="muted">(${esc(LANG[c.stepsLang]||c.stepsLang||'없음')}${c.source==='dataset'?' · ko 우선, 없으면 en':''})</span></h3>
+    ${c.steps && c.steps.length ? `<ol class="steps">${c.steps.map(s=>`<li>${esc(s)}</li>`).join('')}</ol>` : '<p class="empty">설명 없음</p>'}
+    ${c.stepsEn && c.stepsEn.length ? `<details><summary>English (${c.stepsEn.length}단계)</summary><ol class="steps">${c.stepsEn.map(s=>`<li>${esc(s)}</li>`).join('')}</ol></details>` : ''}`;
+}
+function measure(root){
+  root.querySelectorAll('figure.native img').forEach(img => {
+    const out = img.closest('figure').parentElement.querySelector('.natural');
+    const set = () => { if(out) out.textContent = img.naturalWidth ? `${img.naturalWidth}×${img.naturalHeight} (브라우저 측정)` : '로드 실패'; };
+    img.complete ? set() : (img.onload = set, img.onerror = set);
+  });
+}
+async function openDetail(src, id){
+  const d = $('#drawer'); d.classList.add('open');
+  d.innerHTML = '<button class="close">닫기 ✕</button><p class="empty">불러오는 중…</p>';
+  d.querySelector('.close').onclick = closeDetail;
+  try{
+    const c = await api(`/api/exercise/${src}/${encodeURIComponent(id)}`);
+    d.innerHTML = `<button class="close">닫기 ✕</button><div>${badge(c.source)}</div><h2 style="margin:6px 0 10px;font-size:18px">${esc(c.name)}</h2>${detailBody(c)}`;
+    d.querySelector('.close').onclick = closeDetail;
+    measure(d);
+  }catch(e){
+    d.innerHTML = `<button class="close">닫기 ✕</button><div class="errbox">${esc(e.message)}</div>`;
+    d.querySelector('.close').onclick = closeDetail;
+  }
+}
+function closeDetail(){ $('#drawer').classList.remove('open') }
+document.addEventListener('keydown', e => { if(e.key==='Escape') closeDetail() });
+
+/* ---------------- compare ---------------- */
+let cmp = {data:null, sel:{}};
+$('#cmpForm').onsubmit = async ev => {
+  ev.preventDefault();
+  const name = $('#cmpName').value.trim(); if(!name) return;
+  $('#cmpOut').innerHTML = '<p class="empty">찾는 중…</p>';
+  try{
+    cmp.data = await api('/api/compare?name='+encodeURIComponent(name));
+    cmp.sel = {};
+    for(const [s, r] of Object.entries(cmp.data.sources)) cmp.sel[s] = (r.ok && r.exact && r.exact[0]) || null;
+    renderCompare();
+  }catch(e){ $('#cmpOut').innerHTML = `<div class="errbox">${esc(e.message)}</div>`; }
+};
+function renderCompare(){
+  const srcs = Object.keys(cmp.data.sources);
+  const cols = srcs.map(s => {
+    const r = cmp.data.sources[s];
+    if(!r.ok) return `<div class="col"><h3>${badge(s)}</h3><div class="errbox">${esc(r.error)}<small>${esc(r.detail||'')}</small></div></div>`;
+    const mt = {exact:'완전일치', partial:'완전일치 없음 · 부분일치 후보', none:'일치 없음'}[r.matchType];
+    const sel = cmp.sel[s];
+    let h = `<div class="col" data-src="${s}"><h3>${badge(s)} <span class="mt ${r.matchType}">${mt}</span>`
+          + (r.exact.length>1 ? ` <span class="muted">동일 이름 ${r.exact.length}건</span>` : '') + `</h3>`;
+    if(r.exact.length>1) h += `<div style="margin-bottom:6px">` + r.exact.map((c,i)=>`<button class="link" data-exact="${i}">[${esc(c.id)}]</button>`).join(' ') + `</div>`;
+    h += sel ? `<div style="font-weight:600;margin-bottom:6px">${esc(sel.name)}</div>${detailBody(sel)}` : '<p class="empty">선택된 항목 없음 — 아래 후보를 고르세요.</p>';
+    if(r.candidates.length){
+      h += `<details ${r.matchType==='partial'?'open':''}><summary>부분일치 후보 ${r.candidateTotal}건${r.candidateTotal>r.candidates.length?' (상위 '+r.candidates.length+')':''}</summary><div class="cands">`
+        + r.candidates.map(c => `<button class="link" data-cand="${esc(c.id)}">${esc(c.name)} <span class="muted">· ${list(c.equipment)}</span></button>`).join('') + `</div></details>`;
+    }
+    return h + '</div>';
+  });
+  $('#cmpOut').innerHTML = `<div class="cmp" style="--cols:${srcs.length}">${cols.join('')}</div>` + compareTable(srcs);
+  $('#cmpOut').querySelectorAll('.col').forEach(col => {
+    const s = col.dataset.src;
+    col.querySelectorAll('[data-exact]').forEach(b => b.onclick = () => { cmp.sel[s] = cmp.data.sources[s].exact[+b.dataset.exact]; renderCompare(); });
+    col.querySelectorAll('[data-cand]').forEach(b => b.onclick = async () => {
+      try{ cmp.sel[s] = await api(`/api/exercise/${s}/${encodeURIComponent(b.dataset.cand)}`); renderCompare(); }
+      catch(e){ alertBox(col, e.message) }
+    });
+  });
+  measure($('#cmpOut'));
+}
+function alertBox(el, msg){ el.insertAdjacentHTML('afterbegin', `<div class="errbox">${esc(msg)}</div>`) }
+function compareTable(srcs){
+  const sel = srcs.map(s => cmp.sel[s]);
+  if(sel.filter(Boolean).length < 2) return '';
+  const norm = a => (a||[]).map(x=>String(x).toLowerCase()).sort().join(', ');
+  const rows = [['이름', c => c.name, c => c.name.toLowerCase()], ['기구', c => list(c.equipment), c => norm(c.equipment)],
+    ['부위', c => list(c.bodyParts), c => norm(c.bodyParts)], ['주동근', c => list(c.target), c => norm(c.target)],
+    ['보조근', c => list(c.secondary), c => norm(c.secondary)], ['설명 단계 수', c => (c.steps||[]).length + ` (${c.stepsLang||'-'})`, c => (c.steps||[]).length]];
+  return `<div class="box" style="margin-top:14px"><h3>항목별 비교 <span class="muted">(값이 다르면 노란색)</span></h3><table class="meta diff">
+    <tr><th></th>${srcs.map(s=>`<th>${badge(s)}</th>`).join('')}</tr>
+    ${rows.map(([label, show, key]) => {
+      const keys = sel.map(c => c ? key(c) : null).filter(k => k!==null);
+      const differ = new Set(keys.map(String)).size > 1;
+      return `<tr><th>${label}</th>${sel.map(c => `<td class="${differ?'d':''}">${c ? (label==='이름'?esc(show(c)):show(c)) : '—'}</td>`).join('')}</tr>`;
+    }).join('')}</table></div>`;
+}
+
+/* ---------------- report ---------------- */
+$('#reportBtn').onclick = async () => {
+  $('#reportOut').innerHTML = '<p class="empty">리포트 생성 중… (ExerciseDB 전체 목록 수집 시 수십 초)</p>';
+  try{ renderReport(await api('/api/report' + ($('#reportRefresh').checked ? '?refresh=true' : ''))); }
+  catch(e){ $('#reportOut').innerHTML = `<div class="errbox">${esc(e.message)}</div>`; }
+};
+function countTable(obj, cls=''){
+  const entries = Object.entries(obj||{}); const max = Math.max(1, ...entries.map(e=>e[1]));
+  return `<div class="scroll ${cls}"><table class="cnt">${entries.map(([k,v]) =>
+    `<tr><td>${esc(k)}</td><td class="barcell"><div style="width:${(v/max*100).toFixed(1)}%"></div></td><td class="n">${v}</td></tr>`).join('')}</table></div>`;
+}
+function rowsTable(items, cols){
+  if(!items || !items.length) return '<p class="empty">없음</p>';
+  return `<div class="scroll"><table><tr>${cols.map(c=>`<th>${esc(c[0])}</th>`).join('')}</tr>${items.map(it =>
+    `<tr>${cols.map(c=>`<td>${esc(typeof c[1]==='function'?c[1](it):it[c[1]])}</td>`).join('')}</tr>`).join('')}</table></div>`;
+}
+function renderReport(r){
+  const ds = r.sources.dataset, ex = r.sources.exdb, sm = r.sources.sample, cm = r.common.dataset_exdb;
+  let h = `<p class="muted">생성: ${esc(r.generatedAt)}</p><div class="stats">`;
+  h += ds.ok===false ? `<div class="errbox">소스 1: ${esc(ds.error)}</div>` : `<div class="stat"><div class="v">${ds.total}</div><div class="l">${badge('dataset')} 총 운동 수</div></div>`;
+  h += ex.ok===false ? `<div class="errbox">${esc(ex.error)}<small>${esc(ex.detail||'')}</small></div>`
+       : `<div class="stat"><div class="v">${ex.total}</div><div class="l">${badge('exdb')} 총 운동 수 (meta.total ${ex.metaTotal}, 수집 ${ex.fetchMs}ms)</div></div>`;
+  if(sm) h += `<div class="stat"><div class="v">${sm.total}</div><div class="l">${badge('sample')} 총 운동 수</div></div>`;
+  if(cm && cm.count!==undefined) h += `<div class="stat"><div class="v">${cm.count}</div><div class="l">소스 1·2 공통 운동명</div></div>`;
+  h += `</div>`;
+
+  h += `<div class="two">`;
+  if(ds.ok!==false) h += `<div class="box"><h3>${badge('dataset')} 기구별</h3>${countTable(ds.byEquipment)}</div><div class="box"><h3>${badge('dataset')} 부위별</h3>${countTable(ds.byBodyPart)}</div>`;
+  if(ex.ok!==false) h += `<div class="box exdb"><h3>${badge('exdb')} 기구별</h3>${countTable(ex.byEquipment,'exdb')}<p class="muted">${esc(ex.note)}</p></div><div class="box exdb"><h3>${badge('exdb')} 부위별</h3>${countTable(ex.byBodyPart,'exdb')}</div>`;
+  if(sm) h += `<div class="box"><h3>${badge('sample')} 기구별</h3>${countTable(sm.byEquipment)}</div><div class="box"><h3>${badge('sample')} 부위별</h3>${countTable(sm.byBodyPart)}</div>`;
+  h += `</div>`;
+
+  if(ds.ok!==false){
+    const mg = ds.muscleGroupVsTarget;
+    h += `<div class="box" style="margin-top:14px"><h3>${badge('dataset')} 데이터 품질</h3>
+      <div class="stats">
+        <div class="stat"><div class="v">${ds.koMissing.count}</div><div class="l">ko 설명 없는 항목</div></div>
+        <div class="stat"><div class="v">${ds.koEnStepCountMismatch.count}</div><div class="l">instruction_steps ko/en 단계 수 불일치</div></div>
+        <div class="stat"><div class="v">${mg.count}</div><div class="l">muscle_group ↔ target 어긋남 (검사 ${mg.checked}건)</div></div>
+        <div class="stat"><div class="v">${mg.equalsFirstSecondaryCount}</div><div class="l">어긋난 항목 중 muscle_group = secondary_muscles[0]</div></div>
+        <div class="stat"><div class="v">${mg.equalsFirstSecondaryOverall}</div><div class="l">전체 중 muscle_group = secondary_muscles[0]</div></div>
+      </div>
+      <p class="muted">판정 기준: ${esc(mg.rule)}</p>
+      <details><summary>muscle_group ↔ target 어긋남 목록 (${mg.count})</summary>${rowsTable(mg.items, [['id','id'],['name','name'],['target','target'],['muscle_group','muscle_group'],['secondary_muscles', it => (it.secondary_muscles||[]).join(', ')]])}</details>
+      <details><summary>ko/en 단계 수 불일치 목록 (${ds.koEnStepCountMismatch.count})</summary>${rowsTable(ds.koEnStepCountMismatch.items, [['id','id'],['name','name'],['ko','ko'],['en','en']])}</details>
+      <details><summary>ko 설명 없는 항목 (${ds.koMissing.count})</summary>${rowsTable(ds.koMissing.items, [['id','id'],['name','name'],['instructions.ko', it => it.instructions_ko?'있음':'없음'],['instruction_steps.ko', it => it.instruction_steps_ko?'있음':'없음']])}</details>
+    </div>`;
+  }
+  if(ex.ok!==false) h += `<div class="box" style="margin-top:14px"><h3>${badge('exdb')} 중복 이름</h3><p>${ex.duplicateNames.count}개 이름이 서로 다른 exerciseId로 2회 이상 등장 (고유 ID ${ex.uniqueIds} / 고유 이름 ${ex.uniqueNames})</p>
+      <details><summary>목록</summary>${rowsTable(Object.entries(ex.duplicateNames.items).map(([n,c])=>({n,c})), [['name','n'],['횟수','c']])}</details></div>`;
+  if(cm && cm.items) h += `<div class="box" style="margin-top:14px"><h3>소스 1·2 공통 운동명 (${cm.count})</h3><p class="muted">${esc(cm.rule)}</p>
+      <details><summary>목록 보기</summary><div class="scroll" style="padding:6px 8px">${cm.items.map(esc).join('<br>')}</div></details></div>`;
+  $('#reportOut').innerHTML = h;
+}
+
+loadFilters();
+</script>
+</body>
+</html>

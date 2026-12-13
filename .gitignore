@@ -1,0 +1,11 @@
+# 데이터·미디어는 절대 커밋하지 않는다
+data/
+
+# 가상환경 / 캐시
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# 로컬 설정
+.env
