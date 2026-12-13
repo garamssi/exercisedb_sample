@@ -9,7 +9,14 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import ssl
+import tempfile
+import threading
+import time
 from pathlib import Path
+
+import httpx
 
 from app.common import body_key, equip_key, gif_size_from_file, norm_name
 
@@ -22,6 +29,23 @@ MEDIA_PREFIX = "/media/dataset"  # main.py 에서 images/, videos/ 를 이 경�
 ATTRIBUTION = "© Gym visual — https://gymvisual.com/"
 LANG_PREF = ("ko", "en")
 
+# 로컬 클론이 없을 때(예: Vercel — data/ 는 git에 없음) 원본 GitHub 저장소에서 직접 읽는다.
+#   JSON: 시작 시 1회 내려받아 메모리(+ /tmp 캐시)에 로드
+#   미디어: 이 앱이 서빙하지 않고 브라우저가 원본 저장소 raw URL을 직접 조회 (재호스팅 없음)
+# 커밋을 고정해 두어 업스트림 변경에 영향받지 않게 한다. DATASET_REF 로 바꿀 수 있음.
+DATASET_MODE = os.environ.get("DATASET_MODE", "auto")  # auto | local | remote
+DATASET_REF = os.environ.get("DATASET_REF", "7455efae41b330c265e7cd4b78dfa848e7ce5ebd")
+REMOTE_BASE = f"https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/{DATASET_REF}"
+REMOTE_TIMEOUT_S = 30.0
+RETRY_AFTER_FAIL_S = 30  # 로드 실패 후 이 시간이 지나야 다시 시도
+
+try:
+    import truststore
+
+    _VERIFY: ssl.SSLContext | bool = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+except ImportError:  # pragma: no cover
+    _VERIFY = True
+
 
 class DatasetSource:
     name = "dataset"
@@ -31,27 +55,65 @@ class DatasetSource:
         self.items: list[dict] = []
         self.by_id: dict[str, dict] = {}
         self.error: str | None = None
+        self.mode: str | None = None  # "local" | "remote"
+        self._lock = threading.Lock()
+        self._failed_at = 0.0
 
     @property
     def ok(self) -> bool:
         return self.error is None and bool(self.items)
 
     def load(self) -> None:
+        with self._lock:
+            if self.items or (self._failed_at and time.monotonic() - self._failed_at < RETRY_AFTER_FAIL_S):
+                return
+            self.error = None
+            use_local = DATASET_MODE == "local" or (DATASET_MODE == "auto" and JSON_PATH.exists())
+            try:
+                data = self._load_local() if use_local else self._load_remote()
+            except Exception as e:
+                self.error = (f"exercises-dataset 로드 실패 ({'local' if use_local else 'remote'}): {e!r}")
+                self._failed_at = time.monotonic()
+                log.warning(self.error)
+                return
+            self._failed_at = 0.0
+            self.mode = "local" if use_local else "remote"
+            self._set(data)
+
+    def _load_local(self):
         if not JSON_PATH.exists():
-            self.error = (
-                f"{JSON_PATH} 없음. README의 설치 절차대로 "
-                "git clone --depth 1 https://github.com/hasaneyldrm/exercises-dataset data/exercises-dataset 를 실행하세요."
-            )
-            log.warning(self.error)
-            return
+            raise FileNotFoundError(
+                f"{JSON_PATH} 없음. git clone --depth 1 https://github.com/hasaneyldrm/exercises-dataset "
+                "data/exercises-dataset 를 실행하세요.")
         with open(JSON_PATH, encoding="utf-8") as f:
-            data = json.load(f)
+            return json.load(f)
+
+    def _load_remote(self):
+        cache = Path(tempfile.gettempdir()) / f"exercises-dataset-{DATASET_REF[:12]}.json"
+        if cache.exists():
+            try:
+                with open(cache, encoding="utf-8") as f:
+                    return json.load(f)
+            except ValueError:
+                cache.unlink(missing_ok=True)
+        url = f"{REMOTE_BASE}/data/exercises.json"
+        log.info("exercises-dataset 원격 로드: %s", url)
+        r = httpx.get(url, timeout=REMOTE_TIMEOUT_S, verify=_VERIFY, follow_redirects=True)
+        r.raise_for_status()
+        data = r.json()
+        try:  # 같은 인스턴스의 재시작을 빠르게 (Vercel 은 /tmp 만 쓰기 가능)
+            cache.write_bytes(r.content)
+        except OSError:
+            pass
+        return data
+
+    def _set(self, data) -> None:
         if not isinstance(data, list):
             self.error = "exercises.json 최상위가 배열이 아님"
             return
         self.items = data
         self.by_id = {str(x.get("id")): x for x in data}
-        log.info("exercises-dataset: %d개 로드", len(data))
+        log.info("exercises-dataset: %d개 로드 (%s)", len(data), self.mode)
 
     # ---------- 변환 ----------
     @staticmethod
@@ -70,7 +132,9 @@ class DatasetSource:
         return None, []
 
     def media_url(self, rel: str | None) -> str | None:
-        return f"{MEDIA_PREFIX}/{rel}" if rel else None
+        if not rel:
+            return None
+        return f"{MEDIA_PREFIX}/{rel}" if self.mode == "local" else f"{REMOTE_BASE}/{rel}"
 
     def to_card(self, x: dict, detail: bool = False) -> dict:
         card = {
@@ -93,7 +157,8 @@ class DatasetSource:
             en = (x.get("instruction_steps") or {}).get("en") or []
             card["stepsEn"] = en if lang != "en" else []
             card["availableLangs"] = sorted((x.get("instruction_steps") or {}).keys())
-            size = gif_size_from_file(DATASET_DIR / x["gif_url"]) if x.get("gif_url") else None
+            size = (gif_size_from_file(DATASET_DIR / x["gif_url"])
+                    if x.get("gif_url") and self.mode == "local" else None)
             card["mediaFileSize"] = {"width": size[0], "height": size[1]} if size else None
         return card
 

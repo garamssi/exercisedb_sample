@@ -53,10 +53,29 @@ uvicorn app.main:app --reload
 | `GET /api/sample/scan` | 선택 소스 3 폴더 스캔 결과 |
 | `GET /api/status` | 로드 상태 |
 
+### 소스 1 로드 모드 (로컬 / 원격)
+
+- **local**: `data/exercises-dataset` 클론이 있으면 그것을 읽고, 미디어를 `/media/dataset/...` 로 서빙합니다.
+- **remote**: 클론이 없으면(예: Vercel. `data/` 는 git에 없음) 원본 GitHub 저장소의 **고정 커밋**에서 `exercises.json` 을 시작 시 한 번 내려받습니다.
+  - 미디어는 이 앱이 서빙하지 않습니다. 브라우저가 `raw.githubusercontent.com/hasaneyldrm/exercises-dataset/<커밋>/videos/...` 를 직접 조회합니다(재호스팅 없음). 저작권 표시는 똑같이 붙습니다.
+  - 상세 화면의 "GIF 파일 헤더" 해상도는 원격 모드에서는 나오지 않고, 브라우저가 측정한 값만 표시됩니다.
+- 기본값 `auto` 는 클론이 있으면 local, 없으면 remote 입니다. `/api/status` 의 `dataset.mode` 로 확인할 수 있습니다.
+
+## 배포 (Vercel)
+
+추가 설정 없이 저장소를 연결하면 됩니다. 소스 1은 원격 모드로 동작합니다. 알아둘 점:
+
+- **콜드 스타트가 느립니다**: 인스턴스가 새로 뜰 때 `exercises.json`(17MB)을 GitHub에서 받느라 첫 요청이 몇 초 걸립니다. 같은 인스턴스 안에서는 `/tmp` 에 캐시됩니다.
+- **캐시가 공유되지 않습니다**: ExerciseDB JSON 10분 캐시와 429 쿨다운은 인스턴스마다 따로입니다.
+- **리포트 실행 시간**: `/api/report` 는 ExerciseDB 전체 수집에 약 70초 걸립니다. 프로젝트의 함수 최대 실행 시간(Settings → Functions)이 이보다 짧으면 리포트의 ExerciseDB 부분이 실패합니다.
+- **라이선스는 각자 확인**: 공개 URL로 배포하면 위 라이선스 조건을 공개 서비스 기준으로 다시 확인해야 합니다.
+
 ### 환경변수
 
 | 변수 | 용도 |
 |---|---|
+| `DATASET_MODE` | `auto`(기본) / `local` / `remote` |
+| `DATASET_REF` | 원격 모드에서 읽을 exercises-dataset 커밋 (기본: 검증한 `7455efa…`) |
 | `EXDB_SAMPLE_DIR` | 선택 소스 3 폴더 경로. 없거나 폴더가 없으면 조용히 건너뜀 |
 | `EXDB_BASE_URL` | 테스트용. 장애를 재현할 때 ExerciseDB 기본 URL을 덮어씀 |
 

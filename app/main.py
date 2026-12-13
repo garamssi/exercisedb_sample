@@ -13,6 +13,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 from app import report as rpt
 from app.common import body_key, equip_key, norm_name
@@ -53,6 +54,14 @@ for sub in ("images", "videos"):
         app.mount(f"{DS_MEDIA}/{sub}", StaticFiles(directory=d), name=f"dataset-{sub}")
 
 
+@app.middleware("http")
+async def ensure_dataset(request, call_next):
+    """시작 시 로드가 실패했으면(예: 원격 일시 장애) API 요청 때 다시 시도한다 (30초 간격)."""
+    if not dataset.ok and request.url.path.startswith("/api/"):
+        await run_in_threadpool(dataset.load)
+    return await call_next(request)
+
+
 def _exdb_fail(e: Exception) -> dict:
     log.warning("ExerciseDB 실패: %s", e)
     return {"ok": False, "error": ERROR_MESSAGE, "detail": str(e), "items": []}
@@ -76,7 +85,7 @@ async def sample_media(rel: str):
 @app.get("/api/status")
 async def status():
     return {
-        "dataset": {"ok": dataset.ok, "count": len(dataset.items), "error": dataset.error},
+        "dataset": {"ok": dataset.ok, "count": len(dataset.items), "mode": dataset.mode, "error": dataset.error},
         "exdb": {"endpoint": "https://oss.exercisedb.dev/api/v1/exercises",
                  "catalogCached": exdb.cached_catalog() is not None},
         "sample": {"ok": sample.ok, "count": len(sample.items),
