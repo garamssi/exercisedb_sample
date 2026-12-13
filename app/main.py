@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
@@ -27,6 +27,13 @@ log = logging.getLogger("exercise-sandbox")
 STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
 DATASET_RESULT_CAP = 200
 COMPARE_CANDIDATE_CAP = 30
+
+# CDN(Vercel 엣지) 캐시: 성공한 응답만 10분간 모든 사용자·인스턴스가 공유한다.
+# ExerciseDB JSON 캐시 상한(10분)과 맞춤. 브라우저는 캐시하지 않음(max-age=0).
+# 실패(ExerciseDB 응답 없음/429 등)가 섞인 응답은 no-store — 오류가 10분간 고정되지 않게.
+CDN_TTL_S = 600
+CDN_CACHE = f"public, max-age=0, s-maxage={CDN_TTL_S}"
+NO_STORE = "no-store"
 
 dataset = DatasetSource()
 sample = SampleSource()
@@ -62,6 +69,14 @@ async def ensure_dataset(request, call_next):
     return await call_next(request)
 
 
+def _respond(payload, cacheable: bool) -> JSONResponse:
+    return JSONResponse(payload, headers={"Cache-Control": CDN_CACHE if cacheable else NO_STORE})
+
+
+def _all_ok(sources: dict) -> bool:
+    return all(v.get("ok") is not False for v in sources.values())
+
+
 def _exdb_fail(e: Exception) -> dict:
     log.warning("ExerciseDB 실패: %s", e)
     return {"ok": False, "error": ERROR_MESSAGE, "detail": str(e), "items": []}
@@ -84,13 +99,13 @@ async def sample_media(rel: str):
 # ---------------------------------------------------------------- API
 @app.get("/api/status")
 async def status():
-    return {
+    return _respond({
         "dataset": {"ok": dataset.ok, "count": len(dataset.items), "mode": dataset.mode, "error": dataset.error},
         "exdb": {"endpoint": "https://oss.exercisedb.dev/api/v1/exercises",
                  "catalogCached": exdb.cached_catalog() is not None},
         "sample": {"ok": sample.ok, "count": len(sample.items),
                    "enabled": sample.scan_info.get("enabled", False)},
-    }
+    }, cacheable=False)
 
 
 @app.get("/api/filters")
@@ -117,8 +132,9 @@ async def filters():
         add(equip, equip_key, "sample", sorted({v for c in sample.items for v in c["equipment"]}))
         add(body, body_key, "sample", sorted({v for c in sample.items for v in c["bodyParts"]}))
     srt = lambda t: sorted(t.values(), key=lambda e: e["label"].lower())  # noqa: E731
-    return {"equipment": srt(equip), "bodyParts": srt(body), "exdbError": exdb_error,
-            "sampleEnabled": sample.ok}
+    return _respond({"equipment": srt(equip), "bodyParts": srt(body), "exdbError": exdb_error,
+                     "sampleEnabled": sample.ok},
+                    cacheable=exdb_error is None and dataset.ok)
 
 
 @app.get("/api/search")
@@ -158,7 +174,7 @@ async def search(
     if sample.ok and want("sample"):
         found = sample.search(q, equipment, body_part)
         out["sources"]["sample"] = {"ok": True, "total": len(found), "items": found[:DATASET_RESULT_CAP]}
-    return out
+    return _respond(out, cacheable=_all_ok(out["sources"]))
 
 
 @app.get("/api/exercise/{source}/{exercise_id}")
@@ -167,10 +183,10 @@ async def exercise_detail(source: str, exercise_id: str):
         x = dataset.by_id.get(exercise_id)
         if not x:
             raise HTTPException(404, "not found")
-        return dataset.to_card(x, detail=True)
+        return _respond(dataset.to_card(x, detail=True), cacheable=True)
     if source == "exdb":
         try:
-            return ExdbClient.to_card(await exdb.get_one(exercise_id), detail=True)
+            return _respond(ExdbClient.to_card(await exdb.get_one(exercise_id), detail=True), cacheable=True)
         except ExdbError as e:
             raise HTTPException(502, f"{ERROR_MESSAGE} ({e})")
     if source == "sample":
@@ -232,7 +248,7 @@ async def compare(name: str = Query(..., min_length=1)):
         ex, part = _match(pairs, qn)
         part.sort(key=lambda c: len(c["name"]))
         out["sources"]["sample"] = side(ex, part)
-    return out
+    return _respond(out, cacheable=_all_ok(out["sources"]))
 
 
 @app.get("/api/report")
@@ -260,10 +276,11 @@ async def report(refresh: bool = False):
         out["common"]["dataset_sample"] = rpt.common_names(ds_names, sn)
         if exdb_names is not None:
             out["common"]["exdb_sample"] = rpt.common_names(exdb_names, sn)
-    return out
+    # refresh=true 는 '새로 수집' 요청이므로 CDN에 남기지 않는다
+    return _respond(out, cacheable=not refresh and _all_ok(out["sources"]))
 
 
 @app.get("/api/sample/scan")
 async def sample_scan():
     """선택 소스 3 폴더 스캔 결과 (발견한 JSON 구조, 키, 필드 매핑, 미디어 수)."""
-    return sample.scan_info
+    return _respond(sample.scan_info, cacheable=False)

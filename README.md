@@ -66,7 +66,10 @@ uvicorn app.main:app --reload
 추가 설정 없이 저장소를 연결하면 됩니다. 소스 1은 원격 모드로 동작합니다. 알아둘 점:
 
 - **콜드 스타트가 느립니다**: 인스턴스가 새로 뜰 때 `exercises.json`(17MB)을 GitHub에서 받느라 첫 요청이 몇 초 걸립니다. 같은 인스턴스 안에서는 `/tmp` 에 캐시됩니다.
-- **캐시가 공유되지 않습니다**: ExerciseDB JSON 10분 캐시와 429 쿨다운은 인스턴스마다 따로입니다.
+- **CDN 캐시 (10분)**: 성공한 API 응답에는 `Cache-Control: public, max-age=0, s-maxage=600` 이 붙습니다. 그래서 같은 URL 요청은 Vercel 엣지가 10분 동안 모든 사용자·인스턴스에 대신 응답하고, ExerciseDB를 다시 부르지 않습니다.
+  - ExerciseDB 실패나 429가 섞인 응답, `/api/status`, `/api/sample/scan`, `/api/report?refresh=true` 는 `no-store` 라서 캐시되지 않습니다.
+  - 브라우저는 캐시하지 않습니다(`max-age=0`). 캐시 적중 여부는 응답 헤더 `x-vercel-cache: HIT` 로 확인할 수 있습니다.
+  - CDN에 없는 요청에는 서버 메모리 캐시와 429 쿨다운이 쓰이는데, 이건 인스턴스마다 따로입니다.
 - **리포트 실행 시간**: `/api/report` 는 ExerciseDB 전체 수집에 약 70초 걸립니다. 프로젝트의 함수 최대 실행 시간(Settings → Functions)이 이보다 짧으면 리포트의 ExerciseDB 부분이 실패합니다.
 - **라이선스는 각자 확인**: 공개 URL로 배포하면 위 라이선스 조건을 공개 서비스 기준으로 다시 확인해야 합니다.
 
